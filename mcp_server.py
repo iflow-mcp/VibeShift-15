@@ -37,7 +37,18 @@ TEST_OUTPUT_DIR = "output"
 # --- Initialize FastMCP Server ---
 mcp = FastMCP("WebTestAgentServer")
 
-llm_client = LLMClient(provider='azure')
+# Delay LLM client initialization to avoid requiring env vars at import time
+llm_client = None
+
+def get_llm_client():
+    """Lazy initialization of LLM client"""
+    global llm_client
+    if llm_client is None:
+        try:
+            llm_client = LLMClient(provider='azure')
+        except ValueError as e:
+            logger.warning(f"Could not initialize LLM client: {e}. Some tools may not work.")
+    return llm_client
 
 # --- MCP Tool: Record a New Test Flow (Automated - Requires Agent Refactoring) ---
 @mcp.tool()
@@ -56,11 +67,14 @@ async def record_test_flow(feature_description: str, project_directory: str, hea
         message, and the path to the generated test JSON file if successful.
     """
     logger.info(f"Received automated request to record test flow: '{feature_description[:100]}...' (Headless: {headless})")
+    client = get_llm_client()
+    if client is None:
+        return {"success": False, "message": "LLM client not available. Check environment variables."}
     try:
         
         # 1. Instantiate WebAgent in AUTOMATED mode
         recorder_agent = WebAgent(
-            llm_client=llm_client,
+            llm_client=client,
             headless=headless, # Allow MCP tool to specify headless
             is_recorder_mode=True,
             automated_mode=True, # <<< Set automated mode 
@@ -123,9 +137,10 @@ async def run_regression_test(test_file_path: str, headless: bool = True, enable
 
     try:
         # Executor doesn't need the LLM client
+        client = get_llm_client()
         executor = TestExecutor(
             headless=headless, 
-            llm_client=llm_client, 
+            llm_client=client, 
             enable_healing=enable_healing,
             healing_mode=healing_mode,
             get_network_requests=get_network_requests,
@@ -179,8 +194,11 @@ async def discover_test_flows(start_url: str, max_pages_to_crawl: int = 10, head
 
     try:
         # 1. Instantiate CrawlerAgent
+        client = get_llm_client()
+        if client is None:
+            return {"success": False, "message": "LLM client not available. Check environment variables."}
         crawler = CrawlerAgent(
-            llm_client=llm_client,
+            llm_client=client,
             headless=headless
         )
 
